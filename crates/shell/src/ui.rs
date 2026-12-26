@@ -2,7 +2,7 @@
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -131,8 +131,6 @@ pub struct Sprite {
     pub draw: Drawn,
     /// Grows when the pointer comes near.
     pub magnify: bool,
-    /// Unread notification count shown as a red badge on the top-right corner.
-    pub badge: usize,
     /// App-supplied taskbar overlay badge (`ITaskbarList3::SetOverlayIcon`).
     pub overlay: Option<Rc<Bitmap>>,
 }
@@ -411,33 +409,6 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
 pub fn overlay_rect(icon: Rect) -> Rect {
     let s = 16.0;
     rect(icon.right() - s + 5.0, icon.y - 4.0, s, s)
-}
-
-/// Where the red notification badge sits for an icon drawn at `icon`.
-pub fn badge_rect(icon: Rect, count: usize) -> Rect {
-    let h = 15.0;
-    let w = if count > 99 {
-        24.0
-    } else if count >= 10 {
-        19.0
-    } else {
-        h
-    };
-    rect(icon.right() - w + 5.0, icon.y - 4.0, w, h)
-}
-
-/// Draws a red notification count badge inside `r`.
-pub fn draw_badge(p: &Painter, c: &Palette, r: Rect, count: usize) {
-    if count == 0 {
-        return;
-    }
-    let label = if count > 99 { "99+".into() } else { count.to_string() };
-    let rad = r.h / 2.0;
-    let bg = if c.dark { rgb(0xe5484d) } else { rgb(0xdc2626) };
-    let ring = if c.dark { rgb(0x18181b).alpha(0.75) } else { Color::WHITE.alpha(0.92) };
-    p.fill(r, rad, bg);
-    p.stroke(r, rad, 1.0, ring);
-    p.text(&label, rect(r.x, r.y - 0.5, r.w, r.h), Ui::style(9.5, 700, Color::WHITE, Align::Center));
 }
 
 /// `1,5 GB` style, short.

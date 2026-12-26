@@ -245,6 +245,7 @@ unsafe extern "system" fn taskband_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -
 }
 
 const RAISE: usize = 1;
+const RE_ASK: usize = 2;
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -279,11 +280,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 ok
             }
-            WM_TIMER => {
-                lend_tasks(h);
-                // Explorer raises its own window now and then; whoever is in front gets the icons.
+            WM_TIMER if w.0 == RE_ASK => {
+                let _ = KillTimer(Some(h), RE_ASK);
                 if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                lend_tasks(h);
+                notify_buttons_created();
+                LRESULT(0)
+            }
+            WM_TIMER => {
+                // Explorer raises its own window now and then; whoever is in front gets the icons and overlays.
+                let raised = FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h);
+                if raised {
+                    let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+                lend_tasks(h);
+                if raised {
+                    notify_buttons_created();
                 }
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
@@ -342,11 +356,14 @@ pub fn start(post: Post<Event>) {
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
         let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
-        lend_tasks(h);
+        // Raise our Shell_TrayWnd before pointing TaskbandHWND or broadcasting so apps find us first.
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
+        lend_tasks(h);
         SetTimer(Some(h), RAISE, 2000, None);
+        SetTimer(Some(h), RE_ASK, 1500, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        notify_buttons_created();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);

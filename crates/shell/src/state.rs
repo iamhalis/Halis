@@ -650,35 +650,11 @@ impl State {
     pub fn overlay_for(&self, task_id: &str) -> Option<Rc<Bitmap>> {
         self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == task_id)).find_map(|w| self.overlays.get(&w.hwnd).cloned())
     }
-    /// How many active, unmuted notifications belong to this app task.
-    pub fn note_count(&self, task_id: &str) -> usize {
-        let win_aumids: Vec<&str> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == task_id) && !w.aumid.is_empty()).map(|w| w.aumid.as_str()).collect();
-        self.notes
-            .iter()
-            .filter(|n| !self.cfg.alerts.muted.contains(&n.aumid))
-            .filter(|n| self.sender(n).eq_ignore_ascii_case(task_id) || (!n.aumid.is_empty() && win_aumids.iter().any(|a| a.eq_ignore_ascii_case(&n.aumid))))
-            .count()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn note_count_matches_app_by_sender_and_window_aumid() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
-        st.apps.push(os::apps::App { id: "Discord".into(), name: "Discord".into(), ..Default::default() });
-        st.wins.push(os::wins::Win { hwnd: 1, title: "Zalo".into(), aumid: "VNG.Zalo".into(), exe: r"D:\Zalo\Zalo.exe".into(), pid: 1, minimized: false, monitor: 1 });
-        st.owner.insert(1, r"D:\Zalo\Zalo.exe".into());
-        let note = |id, app: &str, aumid: &str| os::notify::Note { id, app: app.into(), aumid: aumid.into(), title: "Hi".into(), body: "Msg".into(), at: 0, face: None, link: None };
-        st.notes = vec![note(1, "Discord", "Discord"), note(2, "Discord", "com.squirrel.Discord.Discord"), note(3, "Zalo", "vng.zalo"), note(4, "Muted", "Muted.App")];
-        st.apps.push(os::apps::App { id: "Muted.App".into(), name: "Muted".into(), ..Default::default() });
-        st.cfg.alerts.muted.push("Muted.App".into());
-        assert_eq!(st.note_count("Discord"), 2);
-        assert_eq!(st.note_count(r"D:\Zalo\Zalo.exe"), 1);
-        assert_eq!(st.note_count("Muted.App"), 0);
-        assert_eq!(st.note_count("Other"), 0);
-    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
