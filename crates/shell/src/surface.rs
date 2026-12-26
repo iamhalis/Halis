@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{badge_rect, draw_badge, draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -207,7 +207,8 @@ impl Body {
 /// the pointer, the picture inside gives way and hops.
 struct Live {
     sprite: Sprite,
-    pic: Option<(ContainerVisual, Layer)>,
+    pic: Option<(ContainerVisual, ContainerVisual, Layer)>,
+    badge: Option<Layer>,
     dot: Option<Frame>,
 }
 
@@ -443,7 +444,7 @@ impl Page {
             let r = px(s.r, k);
             let was = old.remove(&s.key);
             let fresh = was.is_none();
-            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, dot: None });
+            let mut live = was.unwrap_or(Live { sprite: s.clone(), pic: None, badge: None, dot: None });
             let q = r.h / 2.0;
             match &s.draw {
                 Drawn::Dot(col) => {
@@ -460,13 +461,17 @@ impl Page {
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
+                    let badge_changed = fresh || live.sprite.badge != s.badge || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
-                        let (holder, l) = (cx.gfx.compositor.CreateContainerVisual()?, cx.gfx.layer()?);
-                        holder.Children()?.InsertAtTop(&l.visual)?;
+                        let holder = cx.gfx.compositor.CreateContainerVisual()?;
+                        let inner = cx.gfx.compositor.CreateContainerVisual()?;
+                        let l = cx.gfx.layer()?;
+                        inner.Children()?.InsertAtTop(&l.visual)?;
+                        holder.Children()?.InsertAtTop(&inner)?;
                         kids.InsertAtTop(&holder)?;
-                        live.pic = Some((holder, l));
+                        live.pic = Some((holder, inner, l));
                     }
-                    let (holder, l) = live.pic.as_ref().unwrap();
+                    let (holder, inner, l) = live.pic.as_ref().unwrap();
                     if fresh || changed || l.stale() {
                         // Twice the pixels where the picture may grow.
                         let more = if s.magnify { 2.0 } else { 1.0 };
@@ -476,12 +481,43 @@ impl Page {
                         })?;
                         l.stretch()?;
                         l.visual.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                        inner.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
+                    }
+                    if s.badge > 0 {
+                        let br = badge_rect(rect(0.0, 0.0, s.r.w, s.r.h), s.badge);
+                        let pad = 1.0;
+                        let (lw, lh) = (br.w + pad * 2.0, br.h + pad * 2.0);
+                        let was_none = live.badge.is_none();
+                        if was_none {
+                            let b = cx.gfx.layer()?;
+                            inner.Children()?.InsertAtTop(&b.visual)?;
+                            live.badge = Some(b);
+                        }
+                        let b = live.badge.as_ref().unwrap();
+                        if badge_changed || b.stale() {
+                            let more = if s.magnify { 2.0 } else { 1.0 };
+                            b.paint(lw, lh, k * more, |p| draw_badge(p, &cx.st.pal, rect(pad, pad, br.w, br.h), s.badge))?;
+                            b.stretch()?;
+                            b.visual.SetSize(Vector2 { X: lw * k, Y: lh * k })?;
+                            b.visual.SetOffset(Vector3 { X: ((br.x - pad) * k).round(), Y: ((br.y - pad) * k).round(), Z: 0.0 })?;
+                            b.visual.SetCenterPoint(Vector3 { X: lw * k / 2.0, Y: lh * k / 2.0, Z: 0.0 })?;
+                        }
+                        if was_none && !first {
+                            fade(&b.visual, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
+                            scale(&b.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        }
+                    } else if let Some(b) = live.badge.take() {
+                        let out = cx.motion.popover();
+                        let v: Visual = b.visual.cast()?;
+                        zoom(&v, None, 0.4, out)?;
+                        fade(&v, None, 0.0, out, Duration::ZERO)?;
+                        self.gone.push((inner.clone(), v, Instant::now() + out));
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
                         let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
-                        l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
+                        inner.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
@@ -494,7 +530,7 @@ impl Page {
                     }
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
-                        scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                        scale(inner, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
                     }
                 }
             }
@@ -504,8 +540,8 @@ impl Page {
         let out = cx.motion.popover();
         for (_, l) in old {
             let v: Visual = match (&l.pic, &l.dot) {
-                (Some((holder, l)), _) => {
-                    zoom(&l.visual, None, 0.4, out)?;
+                (Some((holder, inner, _)), _) => {
+                    zoom(inner, None, 0.4, out)?;
                     holder.cast()?
                 }
                 (_, Some(d)) => d.visual.cast()?,
@@ -535,9 +571,9 @@ impl Page {
     }
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
-        let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
+        let Some((_, inner, _)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
         let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
-        let v: Visual = l.visual.cast()?;
+        let v: Visual = inner.cast()?;
         match p {
             _ if cx.motion.reduced => Ok(()),
             Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
@@ -552,12 +588,12 @@ impl Page {
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
         let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
-            let Some((_, p)) = &l.pic else { continue };
+            let Some((_, inner, _)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();
             let after = after + cx.motion.wave(far * 2.2);
             let on = cx.motion.emerge((1.0 - far / 400.0).max(0.0));
-            go(&p.visual, h!("Offset.Y"), on.map(|_| down), 0.0, on, after)?;
-            scale(&p.visual, on.map(|_| 0.3), 1.0, on, after)?;
+            go(inner, h!("Offset.Y"), on.map(|_| down), 0.0, on, after)?;
+            scale(inner, on.map(|_| 0.3), 1.0, on, after)?;
         }
         Ok(())
     }
@@ -567,7 +603,7 @@ impl Page {
             return Ok(());
         }
         match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
+            Some((_, inner, _)) => go(inner, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
             None => Ok(()),
         }
     }
