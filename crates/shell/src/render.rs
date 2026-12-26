@@ -406,7 +406,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         for s in &out.sprites {
             draw_sprite(p, &st.pal, &s.draw, s.r);
-            if s.badge > 0 {
+            if let Some(ov) = &s.overlay {
+                p.image_fit(ov, overlay_rect(s.r), 1.0);
+            } else if s.badge > 0 {
                 draw_badge(p, &st.pal, badge_rect(s.r, s.badge), s.badge);
             }
         }

@@ -133,6 +133,8 @@ pub struct Sprite {
     pub magnify: bool,
     /// Unread notification count shown as a red badge on the top-right corner.
     pub badge: usize,
+    /// App-supplied taskbar overlay badge (`ITaskbarList3::SetOverlayIcon`).
+    pub overlay: Option<Rc<Bitmap>>,
 }
 #[derive(Clone)]
 pub enum Drawn {
@@ -403,6 +405,12 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
             }
         }
     }
+}
+
+/// Where an app-supplied taskbar overlay icon (`SetOverlayIcon`) sits on top of `icon`.
+pub fn overlay_rect(icon: Rect) -> Rect {
+    let s = 16.0;
+    rect(icon.right() - s + 5.0, icon.y - 4.0, s, s)
 }
 
 /// Where the red notification badge sits for an icon drawn at `icon`.

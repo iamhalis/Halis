@@ -152,7 +152,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let icon_r = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
                 ui.picture(&IconRef::App(t.id.clone()), icon_r);
                 let badge = st.note_count(&t.id);
-                if badge > 0 {
+                if let Some(ov) = st.overlay_for(&t.id) {
+                    ui.p.image_fit(&ov, overlay_rect(icon_r), 1.0);
+                } else if badge > 0 {
                     draw_badge(ui.p, &c, badge_rect(icon_r, badge), badge);
                 }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);

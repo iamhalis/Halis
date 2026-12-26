@@ -61,6 +61,11 @@ pub enum Event {
         title: String,
         body: String,
     },
+    /// A taskbar button overlay icon from `ITaskbarList3::SetOverlayIcon` (e.g. Discord, Zalo unread badge).
+    Overlay {
+        hwnd: isize,
+        icon: Option<Pixels>,
+    },
 }
 
 /// One request to add, change or remove an icon, as it travels between processes.
@@ -166,29 +171,76 @@ struct Host {
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static TASKBAND: AtomicIsize = AtomicIsize::new(0);
+static REAL_TASKBAND: AtomicIsize = AtomicIsize::new(0);
+/// `ITaskbarList3::SetOverlayIcon` sends `WM_USER + 79` with `(hwnd, hicon)` to `TaskbandHWND`.
+const SET_OVERLAY_ICON: u32 = WM_USER + 79;
 
 fn explorer() -> Option<HWND> {
     crate::taskbar::explorer_bars().into_iter().next()
 }
-fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    let Some(h) = explorer() else { return LRESULT(0) };
+fn forward_to(target: isize, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if target == 0 || target == WINDOW.load(Relaxed) || target == TASKBAND.load(Relaxed) {
+        return LRESULT(0);
+    }
+    let h = hwnd(target);
+    if !unsafe { IsWindow(Some(h)).as_bool() } {
+        return LRESULT(0);
+    }
     let mut out = 0usize;
     unsafe {
         SendMessageTimeoutW(h, m, w, l, SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG, 1500, Some(&mut out));
     }
     LRESULT(out as isize)
 }
+fn forward(m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let Some(h) = explorer() else { return LRESULT(0) };
+    forward_to(id(h), m, w, l)
+}
+fn notify_buttons_created() {
+    unsafe {
+        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
+    }
+}
 
-/// Programs look on the first taskbar for the window that keeps the list of tasks. Without it `ITaskbarList` refuses to
-/// work at all, which some programs do not survive. Explorer still has one, and a new one whenever it starts again.
+/// Programs look on the first taskbar for `TaskbandHWND` to invoke `ITaskbarList3` methods such as
+/// `SetOverlayIcon`. We point it at our own proxy window so we can read overlay badges (Discord, Zalo, etc.)
+/// and forward every message transparently to Explorer's real taskband.
 unsafe fn lend_tasks(h: HWND) {
     const NAME: PCWSTR = w!("TaskbandHWND");
     unsafe {
         let real = explorer().map(|e| GetPropW(e, NAME)).unwrap_or_default();
-        if real == GetPropW(h, NAME) {
+        let real_id = if real.is_invalid() { 0 } else { real.0 as isize };
+        let prev = REAL_TASKBAND.swap(real_id, Relaxed);
+        let tb = TASKBAND.load(Relaxed);
+        if real_id == 0 || tb == 0 {
+            let _ = RemovePropW(h, NAME);
             return;
         }
-        let _ = if real.is_invalid() { RemovePropW(h, NAME).map(|_| ()) } else { SetPropW(h, NAME, Some(real)) };
+        if GetPropW(h, NAME).0 as isize != tb {
+            let _ = SetPropW(h, NAME, Some(HANDLE(tb as _)));
+        }
+        if prev != real_id {
+            notify_buttons_created();
+        }
+    }
+}
+
+unsafe extern "system" fn taskband_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            SET_OVERLAY_ICON => {
+                let icon = (l.0 != 0).then(|| image::from_hicon(HICON(l.0 as _))).flatten();
+                let post = HOST.with_borrow(|host| host.as_ref().map(|h| h.post.clone()));
+                if let Some(p) = post {
+                    p(Event::Overlay { hwnd: w.0 as isize, icon });
+                }
+                forward_to(REAL_TASKBAND.load(Relaxed), m, w, l)
+            }
+            WM_COPYDATA => forward_to(REAL_TASKBAND.load(Relaxed), m, w, l),
+            _ if (WM_USER..0x8000).contains(&m) => forward_to(REAL_TASKBAND.load(Relaxed), m, w, l),
+            _ => DefWindowProcW(h, m, w, l),
+        }
     }
 }
 
@@ -250,6 +302,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             }
             WM_DESTROY => {
                 let _ = RemovePropW(h, w!("TaskbandHWND"));
+                let tb = TASKBAND.swap(0, Relaxed);
+                REAL_TASKBAND.store(0, Relaxed);
+                if tb != 0 {
+                    let _ = DestroyWindow(hwnd(tb));
+                }
+                notify_buttons_created();
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -269,8 +327,17 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
+        let tbc = WNDCLASSW { lpfnWndProc: Some(taskband_proc), hInstance: hi.into(), lpszClassName: w!("SmoothTaskband"), ..Default::default() };
+        RegisterClassW(&tbc);
         HOST.set(Some(Host { icons: vec![], post }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
+        if let Ok(tb) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("SmoothTaskband"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) {
+            let _ = ChangeWindowMessageFilterEx(tb, WM_COPYDATA, MSGFLT_ALLOW, None);
+            for msg in WM_USER + 40..=WM_USER + 100 {
+                let _ = ChangeWindowMessageFilterEx(tb, msg, MSGFLT_ALLOW, None);
+            }
+            TASKBAND.store(id(tb), Relaxed);
+        }
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
         // Programs running as administrator are allowed to talk to us, and so are the ones below.
@@ -285,6 +352,7 @@ pub fn start(post: Post<Event>) {
             DispatchMessageW(&m);
         }
         WINDOW.store(0, Relaxed);
+        let _ = UnregisterClassW(w!("SmoothTaskband"), Some(hi.into()));
         let _ = UnregisterClassW(w!("Shell_TrayWnd"), Some(hi.into()));
     });
 }

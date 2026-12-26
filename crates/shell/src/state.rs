@@ -349,6 +349,8 @@ pub struct State {
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
+    /// Window → taskbar overlay icon (`ITaskbarList3::SetOverlayIcon`).
+    pub overlays: HashMap<isize, Rc<Bitmap>>,
     pub tasks: Vec<Task>,
     pub order: Vec<String>,
     pub taskbar_pins: Vec<String>,
@@ -440,6 +442,7 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
+            overlays: Default::default(),
             agents: None,
             tasks: vec![],
             order: vec![],
@@ -643,14 +646,17 @@ impl State {
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
+    /// The taskbar overlay icon (`ITaskbarList3::SetOverlayIcon`) for any window of this app task.
+    pub fn overlay_for(&self, task_id: &str) -> Option<Rc<Bitmap>> {
+        self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == task_id)).find_map(|w| self.overlays.get(&w.hwnd).cloned())
+    }
     /// How many active, unmuted notifications belong to this app task.
     pub fn note_count(&self, task_id: &str) -> usize {
         let win_aumids: Vec<&str> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == task_id) && !w.aumid.is_empty()).map(|w| w.aumid.as_str()).collect();
         self.notes
             .iter()
-            .filter(|n| {
-                !self.cfg.alerts.muted.contains(&n.aumid) && (self.sender(n).eq_ignore_ascii_case(task_id) || (!n.aumid.is_empty() && win_aumids.iter().any(|a| a.eq_ignore_ascii_case(&n.aumid))))
-            })
+            .filter(|n| !self.cfg.alerts.muted.contains(&n.aumid))
+            .filter(|n| self.sender(n).eq_ignore_ascii_case(task_id) || (!n.aumid.is_empty() && win_aumids.iter().any(|a| a.eq_ignore_ascii_case(&n.aumid))))
             .count()
     }
 }

@@ -1294,6 +1294,7 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        st.overlays.retain(|h, _| wins::exists(*h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         if let Some(p) = &self.passing {
@@ -1773,6 +1774,22 @@ impl App {
                     let app = self.st.app_name(&id);
                     self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
                 }
+            }
+            tray::Event::Overlay { hwnd, icon } => {
+                let root = wins::root_owner(hwnd);
+                let key = if root != 0 { root } else { hwnd };
+                match icon {
+                    Some(p) => {
+                        self.st.overlays.insert(key, Bitmap::new(p.w, p.h, p.bgra));
+                    }
+                    None => {
+                        self.st.overlays.remove(&key);
+                        if key != hwnd {
+                            self.st.overlays.remove(&hwnd);
+                        }
+                    }
+                }
+                self.dirty |= topic::APPS | topic::NOTES;
             }
         }
     }

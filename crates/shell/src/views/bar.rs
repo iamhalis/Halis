@@ -456,7 +456,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true, badge: 0 });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true, badge: 0, overlay: None });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
@@ -469,6 +469,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let badge = st.note_count(&t.id);
+            let overlay = st.overlay_for(&t.id);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
             let notes = if badge > 0 { format!(", {}", plural(badge as u64, "notification", "notifications", ["powiadomienie", "powiadomienia", "powiadomień"])) } else { String::new() };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}{notes}"), 11.0, Act::App(t.id.clone()));
@@ -482,7 +483,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true, badge });
+            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true, badge, overlay });
             if !t.windows.is_empty() {
                 let w = if on {
                     16.0
@@ -498,7 +499,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false, badge: 0 });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false, badge: 0, overlay: None });
             }
         });
     }
@@ -506,7 +507,8 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         f.add(SLOT, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             let more_notes: usize = tasks[n..].iter().map(|t| st.note_count(&t.id)).sum();
-            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
+            let more_overlay = tasks[n..].iter().any(|t| st.overlay_for(&t.id).is_some());
+            ui.p.icon(g::MORE, r, 16.0, if alert || more_overlay { c.warn } else { c.dim });
             if more_notes > 0 {
                 draw_badge(ui.p, &c, badge_rect(r.center(26.0, 26.0), more_notes), more_notes);
             }

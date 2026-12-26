@@ -1,7 +1,7 @@
 //! A piece of glass together with what is in it. Painting happens only here; everything that
 //! moves is handed to the compositor.
 use crate::state::{Field, State, What};
-use crate::ui::{badge_rect, draw_badge, draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
+use crate::ui::{badge_rect, draw_badge, draw_sprite, overlay_rect, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
@@ -461,7 +461,12 @@ impl Page {
                 }
                 _ => {
                     let changed = live.sprite.draw != s.draw || live.sprite.r.w != s.r.w;
-                    let badge_changed = fresh || live.sprite.badge != s.badge || live.sprite.r.w != s.r.w;
+                    let same_overlay = match (&live.sprite.overlay, &s.overlay) {
+                        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    let badge_changed = fresh || !same_overlay || live.sprite.badge != s.badge || live.sprite.r.w != s.r.w;
                     if live.pic.is_none() {
                         let holder = cx.gfx.compositor.CreateContainerVisual()?;
                         let inner = cx.gfx.compositor.CreateContainerVisual()?;
@@ -484,8 +489,9 @@ impl Page {
                         inner.SetSize(Vector2 { X: r.w, Y: r.h })?;
                         holder.SetSize(Vector2 { X: r.w, Y: r.h })?;
                     }
-                    if s.badge > 0 {
-                        let br = badge_rect(rect(0.0, 0.0, s.r.w, s.r.h), s.badge);
+                    let has_badge = s.overlay.is_some() || s.badge > 0;
+                    if has_badge {
+                        let br = if s.overlay.is_some() { overlay_rect(rect(0.0, 0.0, s.r.w, s.r.h)) } else { badge_rect(rect(0.0, 0.0, s.r.w, s.r.h), s.badge) };
                         let pad = 1.0;
                         let (lw, lh) = (br.w + pad * 2.0, br.h + pad * 2.0);
                         let was_none = live.badge.is_none();
@@ -497,7 +503,10 @@ impl Page {
                         let b = live.badge.as_ref().unwrap();
                         if badge_changed || b.stale() {
                             let more = if s.magnify { 2.0 } else { 1.0 };
-                            b.paint(lw, lh, k * more, |p| draw_badge(p, &cx.st.pal, rect(pad, pad, br.w, br.h), s.badge))?;
+                            b.paint(lw, lh, k * more, |p| match &s.overlay {
+                                Some(ov) => p.image_fit(ov, rect(pad, pad, br.w, br.h), 1.0),
+                                None => draw_badge(p, &cx.st.pal, rect(pad, pad, br.w, br.h), s.badge),
+                            })?;
                             b.stretch()?;
                             b.visual.SetSize(Vector2 { X: lw * k, Y: lh * k })?;
                             b.visual.SetOffset(Vector3 { X: ((br.x - pad) * k).round(), Y: ((br.y - pad) * k).round(), Z: 0.0 })?;
