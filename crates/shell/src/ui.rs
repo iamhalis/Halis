@@ -416,7 +416,13 @@ pub fn overlay_rect(icon: Rect) -> Rect {
 /// Where the red notification badge sits for an icon drawn at `icon`.
 pub fn badge_rect(icon: Rect, count: usize) -> Rect {
     let h = 15.0;
-    let w = if count > 99 { 24.0 } else if count >= 10 { 19.0 } else { h };
+    let w = if count > 99 {
+        24.0
+    } else if count >= 10 {
+        19.0
+    } else {
+        h
+    };
     rect(icon.right() - w + 5.0, icon.y - 4.0, w, h)
 }
 
